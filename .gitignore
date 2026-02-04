@@ -1,0 +1,113 @@
+# =========================
+# OS-specific
+# =========================
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# =========================
+# Build / output artifacts
+# =========================
+build/
+bin/
+out/
+dist/
+target/
+cmake-build-*/
+*.exe
+*.dll
+*.so
+*.dylib
+*.o
+*.obj
+*.a
+*.lib
+
+# =========================
+# Generated data & outputs
+# =========================
+*.stl
+*.ply
+*.pcd
+*.las
+*.laz
+*.xyz
+*.vtk
+*.log
+
+# =========================
+# Temporary / cache files
+# =========================
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+*.cache
+
+# =========================
+# Python
+# =========================
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.env
+.venv/
+venv/
+env/
+pip-wheel-metadata/
+
+# =========================
+# CMake
+# =========================
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+
+# =========================
+# Visual Studio / VS Code
+# =========================
+.vs/
+.vscode/
+*.user
+*.suo
+*.sln.docstates
+
+# =========================
+# JetBrains IDEs
+# =========================
+.idea/
+*.iml
+
+# =========================
+# Logs & crash dumps
+# =========================
+logs/
+crash-reports/
+*.dmp
+
+# =========================
+# Secrets / configs
+# =========================
+*.env
+*.local
+config.local.*
+secrets/
+credentials/
+
+# =========================
+# Vendor / external deps
+# =========================
+vendor/
+third_party/
+external/
+
+# =========================
+# Test artifacts
+# =========================
+coverage/
+*.gcda
+*.gcno
+*.gcov
