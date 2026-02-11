@@ -1,0 +1,6 @@
+open3d
+numpy
+matplotlib
+jupyter
+scipy
+optuna

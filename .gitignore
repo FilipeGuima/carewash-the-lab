@@ -111,3 +111,26 @@ coverage/
 *.gcda
 *.gcno
 *.gcov
+
+.claude/
+
+# =========================
+# Project data & results
+# =========================
+experiments/**/pcd-raw/
+experiments/**/pcd-cleaned/
+experiments/**/pcd-meshes/
+experiments/**/tuning-results/
+experiments/**/mesh_screen_shots/
+
+# =========================
+# AI / project memory
+# =========================
+CLAUDE.md
+
+# =========================
+# Misc
+# =========================
+nul
+*.png
+*.db
