@@ -39,6 +39,13 @@ from experiments.filipe.src.meshing_pipeline import (
     PoissonReconstructionStrategy,
 )
 
+# ── Mesh post-processing ────────────────────────────────────
+from experiments.filipe.src.mesh_postprocessing import (
+    BlendRegion,
+    MeshRegionBlender,
+    MeshWallExtruder,
+)
+
 __all__ = [
     # Cleaning
     "CleaningPipeline",
@@ -66,4 +73,8 @@ __all__ = [
     "MeshingStepResult",
     "MeshingStrategy",
     "PoissonReconstructionStrategy",
+    # Post-processing
+    "BlendRegion",
+    "MeshRegionBlender",
+    "MeshWallExtruder",
 ]

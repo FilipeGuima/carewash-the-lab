@@ -40,6 +40,14 @@ class MeshingParams:
     remove_non_manifold: bool = True
     smooth_iterations: int = 0
 
+    # Taubin smoothing (volume-preserving, preferred over Laplacian)
+    taubin_iterations: int = 0
+    taubin_lambda: float = 0.5
+    taubin_mu: float = -0.53
+
+    # Quadric decimation (simplifies flat areas, preserves sharp features)
+    decimation_target_triangles: int = 0  # 0 = disabled
+
 
 @dataclass
 class MeshingStepResult:
@@ -292,6 +300,26 @@ class MeshingPipeline:
                 triangles_after=len(mesh.triangles),
             ))
 
+        if params.taubin_iterations > 0:
+            v_before = len(mesh.vertices)
+            t_before = len(mesh.triangles)
+            mesh = mesh.filter_smooth_taubin(
+                number_of_iterations=params.taubin_iterations,
+                lambda_filter=params.taubin_lambda,
+                mu=params.taubin_mu,
+            )
+            steps.append(MeshingStepResult(
+                name="Taubin smoothing",
+                detail=(
+                    f"iterations={params.taubin_iterations}, "
+                    f"lambda={params.taubin_lambda}, mu={params.taubin_mu}"
+                ),
+                vertices_before=v_before,
+                vertices_after=len(mesh.vertices),
+                triangles_before=t_before,
+                triangles_after=len(mesh.triangles),
+            ))
+
         if params.smooth_iterations > 0:
             v_before = len(mesh.vertices)
             t_before = len(mesh.triangles)
@@ -301,6 +329,21 @@ class MeshingPipeline:
             steps.append(MeshingStepResult(
                 name="Laplacian smoothing",
                 detail=f"iterations={params.smooth_iterations}",
+                vertices_before=v_before,
+                vertices_after=len(mesh.vertices),
+                triangles_before=t_before,
+                triangles_after=len(mesh.triangles),
+            ))
+
+        if params.decimation_target_triangles > 0:
+            v_before = len(mesh.vertices)
+            t_before = len(mesh.triangles)
+            mesh = mesh.simplify_quadric_decimation(
+                target_number_of_triangles=params.decimation_target_triangles,
+            )
+            steps.append(MeshingStepResult(
+                name="Quadric decimation",
+                detail=f"target={params.decimation_target_triangles:,}",
                 vertices_before=v_before,
                 vertices_after=len(mesh.vertices),
                 triangles_before=t_before,
