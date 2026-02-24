@@ -10,6 +10,17 @@ After changing these settings, save this file and run the diagnostic
 or conversion scripts - they will automatically use your new values.
 """
 
+#how the systems going to communicate ( clan data, discription of the car(take it as input and use this data for cleaning)
+#where do we get this input data from? what are the boundaries of the system? when is our program starts?
+#when the discription of the car will be provided?( or for POC manually enter this data)
+
+#see systematic procces, add git lab issues and product backlog, clarify how is the system is built, clarify how the program is working add this in the document
+# define success criteria ( percentage of clean mesh files with different car models)
+
+#have a product backlog with user stories and success criteria
+
+
+
 # ============================================
 # PHYSICAL CONSTRAINTS
 # ============================================
@@ -21,9 +32,9 @@ MAX_CAR_WIDTH = 2.5       # meters - Maximum side-to-side width
 MAX_CAR_HEIGHT = 2.5      # meters - Maximum ground-to-roof height
 
 # Height below the car to ignore (prevents cleaning the undercarriage)
-CURTAIN_HEIGHT = 0.15     # meters - Clearance from floor to ignore
+CURTAIN_HEIGHT = 0.10     # meters - Clearance from floor to ignore
 
-# ============================================
+# ==========================================    ==
 # DATA QUALITY THRESHOLDS
 # ============================================
 
@@ -40,8 +51,8 @@ VOXEL_SIZE = 0.04         # meters - 4cm resolution (recommended: 0.03-0.05)
 
 # Statistical outlier removal
 # Points that are far from their neighbors are considered noise
-OUTLIER_NEIGHBORS = 20        # Number of neighbors to analyze (recommended: 15-30)
-OUTLIER_STD_RATIO = 2.0       # Standard deviation threshold (recommended: 1.5-3.0)
+OUTLIER_NEIGHBORS = 100  # Number of neighbors to analyze (recommended: 15-30)
+OUTLIER_STD_RATIO = 1.3    # Standard deviation threshold (recommended: 1.5-3.0)
                               # Lower = more aggressive filtering
 
 # Clustering parameters

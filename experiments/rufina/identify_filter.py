@@ -135,6 +135,19 @@ def categorize_points(pcd, points):
     # ------------------------
     print("\nCategorizing individual points...")
 
+    # Compute dynamic side-wall margins based on scan extent
+    # Use a larger fraction so room walls far from the car are caught
+    x_min, x_max = points[:, 0].min(), points[:, 0].max()
+    y_min, y_max = points[:, 1].min(), points[:, 1].max()
+    x_range = x_max - x_min
+    y_range = y_max - y_min
+
+    # Anything within 5% of the scan boundary on X or Y is a wall/background
+    x_margin = x_range * 0.05  # ~45cm for a 9m-long scan
+    y_margin = y_range * 0.05  # ~26cm for a 5.2m-wide scan
+
+    print(f"   Side wall margins: X ±{x_margin:.2f}m, Y ±{y_margin:.2f}m from scan edges")
+
     for i, pt in enumerate(points):
         x, y, z = pt
 
@@ -146,15 +159,13 @@ def categorize_points(pcd, points):
         elif ceiling_z is not None and abs(z - ceiling_z) < 0.10:
             categories['ceiling'].append(i)
 
-        # Below curtain height (but NOT floor itself - floor already categorized above)
+        # Below curtain height (but NOT floor itself)
         elif floor_z is not None and z < floor_z + Config.CURTAIN_HEIGHT:
             categories['below_curtain'].append(i)
 
-        # Side walls (X or Y extremes)
-        elif (abs(x - points[:, 0].min()) < 0.1 or
-              abs(x - points[:, 0].max()) < 0.1 or
-              abs(y - points[:, 1].min()) < 0.1 or
-              abs(y - points[:, 1].max()) < 0.1):
+        # Side walls - dynamic margin catches background/room walls
+        elif (x < x_min + x_margin or x > x_max - x_margin or
+              y < y_min + y_margin or y > y_max - y_margin):
             categories['side_walls'].append(i)
 
         # Potential car body
@@ -254,7 +265,7 @@ def detect_car_features(pcd, car_indices):
     print("=" * 60)
 
     if len(car_indices) == 0:
-        print("No car body data available for feature detection")
+        print("⚠ No car body data available for feature detection")
         return {}, None
 
     car_pcd = pcd.select_by_index(car_indices)
@@ -272,29 +283,36 @@ def detect_car_features(pcd, car_indices):
 
     # Wheels (low Z, at sides)
     wheel_mask = (
-            (points[:, 2] < center[2] - extent[2] * 0.2) &  # Lower portion
+            (points[:, 2] < center[2] - extent[2] * 0.1) &  # Lower portion
             (abs(points[:, 1] - center[1]) > extent[1] * 0.3)  # At sides
     )
     features['wheels'] = np.where(wheel_mask)[0]
     print(f"   Wheels: {len(features['wheels'])} points detected")
 
-    # Mirrors (mid-high Z, at far sides)
+    # Mirrors: small protrusions at the very outermost Y edges of the car,
+    # at roughly door-handle height (not too low, not roof level)
+    # Use top 8% of Y-extent on each side to isolate just the protruding mirror tip
+    y_outer_threshold = extent[1] * 0.30  # only the outermost 8% of car width
+    mirror_z_low = center[2] - extent[2] * 0.05  # roughly hood/door-handle height
+    mirror_z_high = center[2] + extent[2] * 0.25  # below roof line
+
     mirror_mask = (
-            (points[:, 2] > center[2]) &  # Upper half
-            (points[:, 2] < center[2] + extent[2] * 0.4) &  # Not too high
-            (abs(points[:, 1] - center[1]) > extent[1] * 0.35)  # Far sides
+            (points[:, 2] > mirror_z_low) &
+            (points[:, 2] < mirror_z_high) &
+            (abs(points[:, 1] - center[1]) > y_outer_threshold)
     )
     features['mirrors'] = np.where(mirror_mask)[0]
     print(f"   Mirrors: {len(features['mirrors'])} points detected")
 
-    # Roof features (high Z)
+    # Roof features (high Z) - top 25% of car height
     roof_mask = points[:, 2] > center[2] + extent[2] * 0.3
     features['roof'] = np.where(roof_mask)[0]
     print(f"   Roof area: {len(features['roof'])} points detected")
 
     # Front/rear extremes (bull bar, tow bar candidates)
-    front_mask = points[:, 0] > center[0] + extent[0] * 0.35
-    rear_mask = points[:, 0] < center[0] - extent[0] * 0.35
+    # Use outer 15% of X-extent on each end
+    front_mask = points[:, 0] > center[0] + extent[0] * 0.32
+    rear_mask = points[:, 0] < center[0] - extent[0] * 0.41
 
     features['front_extreme'] = np.where(front_mask)[0]
     features['rear_extreme'] = np.where(rear_mask)[0]
@@ -442,8 +460,8 @@ def visualize_categorized_data(pcd, categories, features):
         print("   🟢 Green = Wheels")
         print("   🔴 Red = Mirrors")
         print("   🔵 Blue = Roof area")
-        print("   🟡 Yellow = Rear extreme (tow bar)") #back
-        print("   🟣 Magenta = Front extreme (bull bar)") #front
+        print("   🟡 Yellow = Front extreme (bull bar)")
+        print("   🟣 Magenta = Rear extreme (tow bar)")
 
         o3d.visualization.draw_geometries(
             [car_pcd],
@@ -587,7 +605,7 @@ def save_files(pcd, categories, report_text, input_filepath):
 # MAIN EXECUTION
 # ============================================
 def main():
-    input_file = "../rufina/Example machine folder/1 .pcd Raw - fused/Amarok met schuim VGA.pcd"
+    input_file = "Example machine folder/1 .pcd Raw - fused/GEFUSEERD_2026-02-21_16-20-19-new.pcd"
 
     pcd, points = load_point_cloud(input_file)
 
