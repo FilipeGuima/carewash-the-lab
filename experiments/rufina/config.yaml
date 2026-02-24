@@ -1,0 +1,124 @@
+# Configuration File for Point Cloud Processing
+# ==============================================
+#
+# INSTRUCTIONS FOR CUSTOMER:
+# Edit the values below to match your car wash setup and requirements.
+# All measurements are in METERS unless otherwise specified.
+#
+# After changing these settings, save this file and run the diagnostic
+# or conversion scripts - they will automatically use your new values.
+
+# ============================================
+# PHYSICAL CONSTRAINTS
+# ============================================
+# These define the maximum expected vehicle dimensions
+# Vehicles larger than these will be flagged for review
+
+physical_constraints:
+  max_car_length: 6.0      # meters - Maximum front-to-back length
+  max_car_width: 2.5       # meters - Maximum side-to-side width
+  max_car_height: 2.5      # meters - Maximum ground-to-roof height
+  curtain_height: 0.10     # meters - Clearance from floor to ignore
+
+# ============================================
+# DATA QUALITY THRESHOLDS
+# ============================================
+
+data_quality:
+  min_points_remaining: 50000  # Minimum number of points required for a valid scan
+  voxel_size: 0.04             # meters - 4cm resolution (recommended: 0.03-0.05)
+
+# ============================================
+# NOISE DETECTION PARAMETERS
+# ============================================
+
+noise_detection:
+  # Statistical outlier removal
+  outlier_neighbors: 100       # Number of neighbors to analyze (recommended: 15-30)
+  outlier_std_ratio: 1.3       # Standard deviation threshold (recommended: 1.5-3.0)
+
+  # Clustering parameters
+  cluster_min_points: 50       # Minimum points to form a cluster (recommended: 30-100)
+  cluster_epsilon: 0.1         # meters - Max distance between cluster points (recommended: 0.08-0.15)
+
+# ============================================
+# HARDWARE CONFIGURATION
+# ============================================
+
+hardware:
+  camera_address: "192.168.1.100"    # Camera system IP address
+  cnc_address: "192.168.1.101"       # CNC controller IP address
+  camera_model: "OVP-based stereo camera"  # Camera resolution/model (for reference only)
+
+# ============================================
+# FILE PATHS
+# ============================================
+
+file_paths:
+  stl_save_location: "./output/stl_files/"           # Where to save the final STL mesh files
+  report_save_location: "./output/reports/"          # Where to save diagnostic reports
+  cleaned_pcd_location: "./output/cleaned_pcd/"      # Where to save cleaned point clouds
+
+# ============================================
+# FEATURE DETECTION SETTINGS
+# ============================================
+
+feature_detection:
+  # Enable/disable detection of specific features
+  detect_mirrors: true
+  detect_wheels: true
+  detect_roof_racks: true
+  detect_bull_bars: true
+  detect_tow_bars: true
+
+  # Sensitivity for feature detection (0.0 - 1.0)
+  # Higher = more aggressive detection, may include false positives
+  sensitivity: 0.6
+
+# ============================================
+# MESH GENERATION SETTINGS
+# ============================================
+
+mesh_generation:
+  poisson_depth: 9                    # Poisson surface reconstruction depth (recommended: 8-10 standard, 11-12 high quality)
+  mesh_smoothing_iterations: 2        # Mesh smoothing iterations (0 = no smoothing)
+  fill_holes_diameter: 0.05           # meters - holes smaller than this will be filled
+
+# ============================================
+# VALIDATION FLAGS
+# ============================================
+
+validation:
+  # Automatically reject scans that fail these checks
+  reject_if_missing_features: false   # Reject if key features not detected
+  reject_if_too_few_points: true      # Reject if below MIN_POINTS_REMAINING
+  reject_if_oversized: true           # Reject if exceeds MAX dimensions
+
+  # Require manual review for edge cases
+  manual_review_if_uncertain: true
+
+# ============================================
+# VISUALIZATION SETTINGS
+# ============================================
+
+visualization:
+  show_visualizations: true           # Show intermediate visualizations during processing
+  auto_close_delay: 0                 # Auto-close visualization windows after N seconds (0 = manual close)
+  viewer_background_color:            # Background color for 3D viewer (RGB, 0-1 scale)
+    - 0.1
+    - 0.1
+    - 0.1
+
+# ============================================
+# ADVANCED SETTINGS (Experts Only)
+# ============================================
+
+advanced:
+  # Plane detection parameters
+  plane_detection_threshold: 0.03     # meters
+  plane_ransac_iterations: 5000
+  min_plane_ratio: 0.05               # 5% of points must belong to plane
+
+  # Normal estimation parameters
+  normal_radius: 0.3                  # meters
+  normal_max_neighbors: 50

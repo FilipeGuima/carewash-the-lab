@@ -13,7 +13,9 @@ what the system sees and what will be filtered.
 import open3d as o3d
 import numpy as np
 from datetime import datetime
-import config as Config  #customer-configurable settings
+from config_loader import load_config
+
+config = load_config('config.yaml')
 
 
 # ============================================
@@ -68,8 +70,16 @@ def categorize_points(pcd, points):
         'below_curtain': [],
     }
 
+    # Get configuration values
+    voxel_size = config.get('data_quality', 'voxel_size')
+    curtain_height = config.get('physical_constraints', 'curtain_height')
+    outlier_neighbors = config.get('noise_detection', 'outlier_neighbors')
+    outlier_std_ratio = config.get('noise_detection', 'outlier_std_ratio')
+    cluster_epsilon = config.get('noise_detection', 'cluster_epsilon')
+    cluster_min_points = config.get('noise_detection', 'cluster_min_points')
+
     # Downsample for plane detection
-    pcd_ds = pcd.voxel_down_sample(voxel_size=Config.VOXEL_SIZE)
+    pcd_ds = pcd.voxel_down_sample(voxel_size=voxel_size)
     pcd_ds.estimate_normals(
         o3d.geometry.KDTreeSearchParamHybrid(radius=0.3, max_nn=50)
     )
@@ -160,7 +170,7 @@ def categorize_points(pcd, points):
             categories['ceiling'].append(i)
 
         # Below curtain height (but NOT floor itself)
-        elif floor_z is not None and z < floor_z + Config.CURTAIN_HEIGHT:
+        elif floor_z is not None and z < floor_z + curtain_height:
             categories['below_curtain'].append(i)
 
         # Side walls - dynamic margin catches background/room walls
@@ -180,8 +190,8 @@ def categorize_points(pcd, points):
         car_pcd = pcd.select_by_index(categories['car_body'])
 
         _, inliers = car_pcd.remove_statistical_outlier(
-            nb_neighbors=Config.OUTLIER_NEIGHBORS,
-            std_ratio=Config.OUTLIER_STD_RATIO
+            nb_neighbors=outlier_neighbors,
+            std_ratio=outlier_std_ratio
         )
 
         inlier_set = set(inliers)
@@ -199,8 +209,8 @@ def categorize_points(pcd, points):
         print("\nDetecting isolated point clusters...")
         car_pcd = pcd.select_by_index(categories['car_body'])
         labels = np.array(car_pcd.cluster_dbscan(
-            eps=Config.CLUSTER_EPSILON,
-            min_points=Config.CLUSTER_MIN_POINTS
+            eps=cluster_epsilon,
+            min_points=cluster_min_points
         ))
 
         if labels.size > 0 and np.any(labels >= 0):
@@ -209,6 +219,7 @@ def categorize_points(pcd, points):
             for idx, label in enumerate(labels):
                 if label != largest_label and label >= 0:
                     categories['isolated_points'].append(categories['car_body'][idx])
+
 
             # Keep only main cluster in car_body
             categories['car_body'] = [categories['car_body'][i] for i, l in enumerate(labels) if l == largest_label]
@@ -337,6 +348,11 @@ def measure_car_dimensions(pcd, car_indices):
         print("⚠ No car body data available for measurement")
         return None, None
 
+    # Get configuration values
+    max_car_length = config.get('physical_constraints', 'max_car_length')
+    max_car_width = config.get('physical_constraints', 'max_car_width')
+    max_car_height = config.get('physical_constraints', 'max_car_height')
+
     car_pcd = pcd.select_by_index(car_indices)
 
     # Compute axis-aligned bounding box
@@ -355,28 +371,28 @@ def measure_car_dimensions(pcd, car_indices):
 
     print(f"\n⚖️  Validation Against Limits:")
 
-    if length <= Config.MAX_CAR_LENGTH:
-        print(f"   ✓ Length OK ({length:.2f}m <= {Config.MAX_CAR_LENGTH}m)")
+    if length <= max_car_length:
+        print(f"   ✓ Length OK ({length:.2f}m <= {max_car_length}m)")
     else:
-        print(f"   ✗ Length EXCEEDS limit ({length:.2f}m > {Config.MAX_CAR_LENGTH}m)")
+        print(f"   ✗ Length EXCEEDS limit ({length:.2f}m > {max_car_length}m)")
 
-    if width <= Config.MAX_CAR_WIDTH:
-        print(f"   ✓ Width OK ({width:.2f}m <= {Config.MAX_CAR_WIDTH}m)")
+    if width <= max_car_width:
+        print(f"   ✓ Width OK ({width:.2f}m <= {max_car_width}m)")
     else:
-        print(f"   ✗ Width EXCEEDS limit ({width:.2f}m > {Config.MAX_CAR_WIDTH}m)")
+        print(f"   ✗ Width EXCEEDS limit ({width:.2f}m > {max_car_width}m)")
 
-    if height <= Config.MAX_CAR_HEIGHT:
-        print(f"   ✓ Height OK ({height:.2f}m <= {Config.MAX_CAR_HEIGHT}m)")
+    if height <= max_car_height:
+        print(f"   ✓ Height OK ({height:.2f}m <= {max_car_height}m)")
     else:
-        print(f"   ✗ Height EXCEEDS limit ({height:.2f}m > {Config.MAX_CAR_HEIGHT}m)")
+        print(f"   ✗ Height EXCEEDS limit ({height:.2f}m > {max_car_height}m)")
 
     dimensions = {
         'length': length,
         'width': width,
         'height': height,
-        'within_limits': (length <= Config.MAX_CAR_LENGTH and
-                          width <= Config.MAX_CAR_WIDTH and
-                          height <= Config.MAX_CAR_HEIGHT)
+        'within_limits': (length <= max_car_length and
+                          width <= max_car_width and
+                          height <= max_car_height)
     }
 
     return dimensions, aabb
@@ -418,7 +434,7 @@ def visualize_categorized_data(pcd, categories, features):
     if len(categories['statistical_noise']) > 0:
         colors[categories['statistical_noise']] = [1, 0, 1]  # Magenta
     if len(categories['isolated_points']) > 0:
-        colors[categories['isolated_points']] = [0.5, 0, 0.5]  # Purple
+        colors[categories['isolated_points']] = [0, 0, 0]  # Black
     if len(categories['below_curtain']) > 0:
         colors[categories['below_curtain']] = [1, 0.5, 0]  # Orange
 
@@ -431,7 +447,7 @@ def visualize_categorized_data(pcd, categories, features):
     print("   🟡 Yellow = Side walls (will be removed)")
     print("   🟠 Orange = Below curtain (will be removed)")
     print("   🟣 Magenta = Statistical noise (will be removed)")
-    print("   🟪 Purple = Isolated clusters (will be removed)")
+    print("   ⚫ Black = isolated clusters (will be removed)")
 
     o3d.visualization.draw_geometries(
         [pcd],
@@ -475,6 +491,13 @@ def visualize_categorized_data(pcd, categories, features):
 def generate_report(filepath, categories, features, points, dimensions):
     """Generate a text report for the customer"""
 
+    # Get configuration values
+    max_car_length = config.get('physical_constraints', 'max_car_length')
+    max_car_width = config.get('physical_constraints', 'max_car_width')
+    max_car_height = config.get('physical_constraints', 'max_car_height')
+    curtain_height = config.get('physical_constraints', 'curtain_height')
+    min_points_remaining = config.get('data_quality', 'min_points_remaining')
+
     report = []
     report.append("=" * 70)
     report.append("POINT CLOUD DIAGNOSTIC REPORT")
@@ -484,10 +507,10 @@ def generate_report(filepath, categories, features, points, dimensions):
     report.append("")
 
     report.append("CONFIGURATION SETTINGS:")
-    report.append(f"  Max car length: {Config.MAX_CAR_LENGTH}m")
-    report.append(f"  Max car width: {Config.MAX_CAR_WIDTH}m")
-    report.append(f"  Max car height: {Config.MAX_CAR_HEIGHT}m")
-    report.append(f"  Curtain height: {Config.CURTAIN_HEIGHT}m")
+    report.append(f"  Max car length: {max_car_length}m")
+    report.append(f"  Max car width: {max_car_width}m")
+    report.append(f"  Max car height: {max_car_height}m")
+    report.append(f"  Curtain height: {curtain_height}m")
     report.append("")
 
     total = len(points)
@@ -500,7 +523,7 @@ def generate_report(filepath, categories, features, points, dimensions):
 
     report.append("NOISE IDENTIFIED AND REMOVED:")
     report.append(f"  • Floor surface: {len(categories['floor']):,} points")
-    report.append(f"  • Ceiling surface: {len(categories['ceiling']):,} points")
+    report.append(f"  • Ceiling surface(detected as statistical outliers): {len(categories['ceiling']):,} points")
     report.append(f"  • Side walls: {len(categories['side_walls']):,} points")
     report.append(f"  • Below-curtain area: {len(categories['below_curtain']):,} points")
     report.append(f"  • Statistical outliers*: {len(categories['statistical_noise']):,} points")
@@ -525,12 +548,12 @@ def generate_report(filepath, categories, features, points, dimensions):
         report.append("")
 
     report.append("VALIDATION CHECKS:")
-    if len(categories['car_body']) >= Config.MIN_POINTS_REMAINING:
+    if len(categories['car_body']) >= min_points_remaining:
         report.append(
-            f"  ✓ Sufficient points remaining ({len(categories['car_body']):,} >= {Config.MIN_POINTS_REMAINING:,})")
+            f"  ✓ Sufficient points remaining ({len(categories['car_body']):,} >= {min_points_remaining:,})")
     else:
         report.append(
-            f"  ✗ WARNING: Too few points remaining ({len(categories['car_body']):,} < {Config.MIN_POINTS_REMAINING:,})")
+            f"  ✗ WARNING: Too few points remaining ({len(categories['car_body']):,} < {min_points_remaining:,})")
 
     if dimensions:
         if dimensions['within_limits']:
@@ -559,10 +582,11 @@ def save_files(pcd, categories, report_text, input_filepath):
     print("SAVING FILES")
     print("=" * 60)
 
-    # Create output directories if they don't exist
-    cleaned_dir = os.path.abspath(Config.CLEANED_PCD_LOCATION)
-    report_dir = os.path.abspath(Config.REPORT_SAVE_LOCATION)
+    # Get configuration values
+    cleaned_dir = os.path.abspath(config.get('file_paths', 'cleaned_pcd_location'))
+    report_dir = os.path.abspath(config.get('file_paths', 'report_save_location'))
 
+    # Create output directories if they don't exist
     os.makedirs(cleaned_dir, exist_ok=True)
     os.makedirs(report_dir, exist_ok=True)
 
@@ -637,13 +661,13 @@ def main():
         print(f"   1. Review the cleaned .pcd file in your viewer")
         print(f"   2. Read the diagnostic report for quality assessment")
         print(f"   3. If satisfied, proceed to STL mesh generation")
-        print(f"   4. If not satisfied, adjust config.py and re-run")
+        print(f"   4. If not satisfied, adjust config.yaml and re-run")
     else:
         print(f"\n WARNING: No valid car data was extracted!")
         print(f"   Check the diagnostic report for details:")
         print(f"   {report_path}")
         print(f"\n Troubleshooting:")
-        print(f"   - Review config.py settings")
+        print(f"   - Review config.yaml settings")
         print(f"   - Check if scan captured the car properly")
         print(f"   - Try adjusting noise filtering parameters")
 
