@@ -122,7 +122,7 @@ experiments/**/pcd-cleaned/
 experiments/**/pcd-meshes/
 experiments/**/tuning-results/
 experiments/**/mesh_screen_shots/
-
+experiments/**/journal
 # =========================
 # AI / project memory
 # =========================
@@ -134,3 +134,4 @@ CLAUDE.md
 nul
 *.png
 *.db
+
