@@ -1,7 +1,7 @@
 import open3d as o3d
 import numpy as np
 
-pcd_path = "pcd/wut/Amarok met schuim VGA_cleaned_20260211_175351.pcd"
+pcd_path = "pcd/wut/Amarok met schuim VGA_cleaned_20260211_174422.pcd"
 
 pcd = o3d.io.read_point_cloud(pcd_path)
 

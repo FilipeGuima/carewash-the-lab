@@ -1,6 +1,8 @@
 import open3d as o3d
 import numpy as np
 
+import config as Config  #customer-configurable settings
+
 def extract_paint_sides_only(pcd):
     """SIMPLE: Extract side planes → paint red → show with original"""
 
@@ -268,9 +270,52 @@ def classify_all_points(points, a, b, c, d):
 
     return left_mask, on_plane_mask, right_mask, plane_values
 
+def clean(dirty_pcd):
+    print("\nDetecting statistical outliers in car region...")
 
+    _, inliers = dirty_pcd.remove_statistical_outlier(
+        nb_neighbors=Config.HEAVY_OUTLIER_NEIGHBORS,
+        std_ratio=Config.HEAVY_OUTLIER_STD_RATIO
+    )
 
-pcd_path = "pcd/wut/Amarok met schuim VGA_cleaned_20260211_155537.pcd"
+    return dirty_pcd.select_by_index(inliers)
+
+def estimate_normals (pcd):
+    # pcd is an open3d.geometry.PointCloud
+    distances = pcd.compute_nearest_neighbor_distance()  # list/array of per‑point NN distances
+    avg_dist = np.mean(distances)
+
+    print("Average NN distance:", avg_dist)
+
+    # Your car point cloud 'pcd'
+    interior_pt = np.mean(np.asarray(pcd.points), axis=0)  # Car center of mass
+
+    # Estimate normals
+    pcd.estimate_normals(
+        search_param=o3d.geometry.KDTreeSearchParamHybrid(
+            radius=avg_dist * 2, max_nn=30
+        )
+    )
+
+    # Orient away from interior point
+    normals = np.asarray(pcd.normals)
+    points = np.asarray(pcd.points)
+
+    outward_dirs = points - interior_pt
+    outward_dirs /= np.linalg.norm(outward_dirs, axis=1)[:, np.newaxis]
+
+    dot_prods = np.sum(normals * outward_dirs, axis=1)
+    flip_mask = dot_prods < 0
+    normals[flip_mask] *= -1
+
+    pcd.normals = o3d.utility.Vector3dVector(normals)
+
+    # Verify
+    o3d.visualization.draw_geometries([pcd], point_show_normal=True)
+
+    return pcd
+
+pcd_path = "pcd/wut/GEFUSEERD_2026-02-21_16-20-19-new_cleaned_20260225_150422.pcd"
 
 pcd = o3d.io.read_point_cloud(pcd_path)
 
@@ -278,7 +323,7 @@ pcd = o3d.io.read_point_cloud(pcd_path)
 # sides = extract_paint_sides_only(pcd)
 
 pcd = add_normals_fancy(pcd)
-# my_extract_sides(pcd)
+my_extract_sides(pcd)
 
 # RUN:
 # top_sides = get_top_y_planes_from_patches(pcd)
@@ -293,6 +338,8 @@ top_planes = get_top_y_planes_from_patches(pcd)
 right_plane_model = top_planes[0]['model']  # [a,b,c,d]
 left_plane_model = top_planes[1]['model']  # [a,b,c,d]
 
+# pcd = estimate_normals(pcd)
+
 # All points in pcd
 middle_right_mask, on_right_mask, right_mask, right_distances = classify_all_points(pcd.points,
                                                                                     a=right_plane_model[0], b=right_plane_model[1], c=right_plane_model[2], d=right_plane_model[3])
@@ -306,11 +353,26 @@ middle_pcd.paint_uniform_color([0, 1, 0])
 left_pcd = pcd.select_by_index(np.where(left_mask)[0].tolist())
 left_pcd.paint_uniform_color([0, 0, 1])
 
+old = [right_pcd, middle_pcd, left_pcd]
 
+o3d.visualization.draw_geometries([right_pcd])
+right_pcd = clean(right_pcd)
+o3d.visualization.draw_geometries([right_pcd])
 
+o3d.visualization.draw_geometries([left_pcd])
+left_pcd = clean(left_pcd)
+o3d.visualization.draw_geometries([left_pcd])
+
+o3d.visualization.draw_geometries(old)
 o3d.visualization.draw_geometries([right_pcd, middle_pcd, left_pcd])
 
 # Extract point clouds
 # middle_pcd = pcd.select_by_index(np.where(middle_right_mask)[0].tolist())
 # right_pcd = pcd.select_by_index(np.where(right_mask)[0].tolist())
 # on_plane_pcd = pcd.select_by_index(np.where(on_right_mask)[0].tolist())
+
+semi_downsample = right_pcd + middle_pcd + left_pcd
+
+# semi_downsample = estimate_normals(semi_downsample)
+
+o3d.io.write_point_cloud("pcd/wut/side_filtered.pcd", semi_downsample.voxel_down_sample(voxel_size=0.05))
