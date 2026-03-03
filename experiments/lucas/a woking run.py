@@ -201,7 +201,7 @@ def slice_mesh_at_z(mesh, z_cut=0.0):
 
     return new_mesh
 
-pcd_path = "pcd/wut/Amarok met schuim VGA_cleaned_20260211_174422.pcd"
+pcd_path = "pcd/wut/GEFUSEERD_2026-02-21_16-20-19-new_cleaned_20260225_150422.pcd"
 # pcd_path = Config.CLEANED_PCD_LOCATION
 
 pcd = o3d.io.read_point_cloud(pcd_path)

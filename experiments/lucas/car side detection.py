@@ -274,8 +274,8 @@ def clean(dirty_pcd):
     print("\nDetecting statistical outliers in car region...")
 
     _, inliers = dirty_pcd.remove_statistical_outlier(
-        nb_neighbors=Config.HEAVY_OUTLIER_NEIGHBORS,
-        std_ratio=Config.HEAVY_OUTLIER_STD_RATIO
+        nb_neighbors=Config.OUTLIER_NEIGHBORS,
+        std_ratio=Config.OUTLIER_STD_RATIO
     )
 
     return dirty_pcd.select_by_index(inliers)

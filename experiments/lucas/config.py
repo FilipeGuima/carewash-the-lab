@@ -44,6 +44,8 @@ VOXEL_SIZE = 0.04         # meters - 4cm resolution (recommended: 0.03-0.05)
 # Points that are far from their neighbors are considered noise
 OUTLIER_NEIGHBORS = 20        # Number of neighbors to analyze (recommended: 15-30)
 OUTLIER_STD_RATIO = 2.0       # Standard deviation threshold (recommended: 1.5-3.0)
+HEAVY_OUTLIER_NEIGHBORS = 30        # Number of neighbors to analyze (recommended: 15-30)
+HEAVY_OUTLIER_STD_RATIO = 1.5       # Standard deviation threshold (recommended: 1.5-3.0)
                               # Lower = more aggressive filtering
 
 # Clustering parameters
