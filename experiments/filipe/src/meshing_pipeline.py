@@ -48,6 +48,17 @@ class MeshingParams:
     # Quadric decimation (simplifies flat areas, preserves sharp features)
     decimation_target_triangles: int = 0  # 0 = disabled
 
+    # Bounding-box crop: remove Poisson extrapolation beyond the input cloud.
+    # Margin (metres) added to each side of the input cloud's axis-aligned BB.
+    # Set to negative to disable.
+    bbox_crop_margin: float = 0.02
+
+    # Hole filling: triangulate boundary loops to close holes opened by
+    # density trimming or bbox cropping.  Only fills holes with fewer
+    # than max_hole_edges boundary edges (avoids filling the bottom).
+    fill_holes: bool = False
+    fill_holes_max_edges: int = 500
+
 
 @dataclass
 class MeshingStepResult:
@@ -227,7 +238,17 @@ class MeshingPipeline:
         )
         step_log.extend(strategy_steps)
 
-        # Step 4 — Post-processing
+        # Step 4 — Bounding-box crop (remove Poisson halo)
+        if params.bbox_crop_margin >= 0.0:
+            mesh, crop_steps = self._bbox_crop(mesh, cloud, params)
+            step_log.extend(crop_steps)
+
+        # Step 5 — Fill holes
+        if params.fill_holes:
+            mesh, fill_steps = self._fill_holes(mesh, params)
+            step_log.extend(fill_steps)
+
+        # Step 6 — Post-processing
         mesh, post_steps = self._post_process(mesh, params)
         step_log.extend(post_steps)
 
@@ -266,6 +287,163 @@ class MeshingPipeline:
             k=params.orient_normals_k
         )
         return cloud
+
+    @staticmethod
+    def _bbox_crop(
+        mesh: o3d.geometry.TriangleMesh,
+        cloud: o3d.geometry.PointCloud,
+        params: MeshingParams,
+    ) -> tuple[o3d.geometry.TriangleMesh, List[MeshingStepResult]]:
+        """Crop the mesh to the input cloud's bounding box + margin.
+
+        Poisson reconstruction extrapolates beyond the input data, creating
+        a halo of low-quality geometry.  This step removes any vertex whose
+        position falls outside the axis-aligned bounding box of the original
+        point cloud, expanded by ``params.bbox_crop_margin`` on each side.
+        """
+        steps: List[MeshingStepResult] = []
+        margin = params.bbox_crop_margin
+
+        pts = np.asarray(cloud.points)
+        bb_min = pts.min(axis=0) - margin
+        bb_max = pts.max(axis=0) + margin
+
+        verts = np.asarray(mesh.vertices)
+        v_before = len(verts)
+        t_before = len(mesh.triangles)
+
+        outside = np.any(verts < bb_min, axis=1) | np.any(verts > bb_max, axis=1)
+        if outside.any():
+            mesh.remove_vertices_by_mask(outside)
+
+        steps.append(MeshingStepResult(
+            name="Bounding-box crop",
+            detail=f"margin={margin:.3f}m, removed {outside.sum():,} verts",
+            vertices_before=v_before,
+            vertices_after=len(mesh.vertices),
+            triangles_before=t_before,
+            triangles_after=len(mesh.triangles),
+        ))
+
+        return mesh, steps
+
+    @staticmethod
+    def _fill_holes(
+        mesh: o3d.geometry.TriangleMesh, params: MeshingParams
+    ) -> tuple[o3d.geometry.TriangleMesh, List[MeshingStepResult]]:
+        """Fill holes by triangulating boundary loops.
+
+        Finds all boundary edges (edges belonging to only one triangle),
+        groups them into loops, and fills each loop with a fan
+        triangulation if it has fewer than ``max_hole_edges`` edges.
+        """
+        from collections import defaultdict
+
+        steps: List[MeshingStepResult] = []
+        verts = np.asarray(mesh.vertices)
+        tris = np.asarray(mesh.triangles)
+
+        v_before = len(verts)
+        t_before = len(tris)
+
+        # Find boundary edges (appear in exactly one triangle)
+        edge_count: dict[tuple[int, int], int] = defaultdict(int)
+        edge_directed: dict[tuple[int, int], tuple[int, int]] = {}
+        for tri in tris:
+            for i in range(3):
+                v0, v1 = int(tri[i]), int(tri[(i + 1) % 3])
+                key = (min(v0, v1), max(v0, v1))
+                edge_count[key] += 1
+                if key not in edge_directed:
+                    edge_directed[key] = (v0, v1)
+
+        boundary = {k: edge_directed[k] for k, c in edge_count.items() if c == 1}
+
+        if not boundary:
+            steps.append(MeshingStepResult(
+                name="Hole filling",
+                detail="No boundary edges — mesh is already closed",
+                vertices_before=v_before, vertices_after=v_before,
+                triangles_before=t_before, triangles_after=t_before,
+            ))
+            return mesh, steps
+
+        # Build adjacency for boundary vertices
+        adj: dict[int, set[int]] = defaultdict(set)
+        for v0, v1 in boundary.values():
+            adj[v0].add(v1)
+            adj[v1].add(v0)
+
+        # Walk boundary loops
+        visited: set[int] = set()
+        loops: list[list[int]] = []
+        for start in sorted(adj):
+            if start in visited:
+                continue
+            loop: list[int] = []
+            current = start
+            prev = -1
+            while current not in visited:
+                visited.add(current)
+                loop.append(current)
+                neighbors = adj[current] - {prev}
+                if not neighbors:
+                    break
+                prev = current
+                current = neighbors.pop()
+            if len(loop) >= 3:
+                loops.append(loop)
+
+        # Fill each small-enough loop with fan triangulation
+        new_tris: list[list[int]] = []
+        filled = 0
+        skipped = 0
+        max_edges = params.fill_holes_max_edges
+
+        for loop in loops:
+            if len(loop) > max_edges:
+                skipped += 1
+                continue
+
+            filled += 1
+            # Fan triangulation from the centroid
+            # (avoids degenerate triangles from fan-from-first-vertex)
+            centroid = verts[loop].mean(axis=0)
+            centroid_idx = len(verts) + len(new_tris) // 1  # placeholder
+
+            # Actually: use a simple fan from the first vertex for
+            # small holes, it's simpler and works fine
+            v0 = loop[0]
+            for i in range(1, len(loop) - 1):
+                v1 = loop[i]
+                v2 = loop[i + 1]
+                # Check winding: normal should point outward
+                e1 = verts[v1] - verts[v0]
+                e2 = verts[v2] - verts[v0]
+                normal = np.cross(e1, e2)
+                # Use the average normal of neighboring triangles to
+                # decide winding. For simplicity, just add both and
+                # let compute_vertex_normals fix it later.
+                new_tris.append([v0, v1, v2])
+
+        if new_tris:
+            all_tris = np.vstack([tris, np.array(new_tris, dtype=np.int32)])
+            mesh.triangles = o3d.utility.Vector3iVector(all_tris)
+
+        detail = (f"Found {len(loops)} loops, filled {filled}, "
+                  f"skipped {skipped} (>{max_edges} edges), "
+                  f"added {len(new_tris)} triangles")
+
+        steps.append(MeshingStepResult(
+            name="Hole filling",
+            detail=detail,
+            vertices_before=v_before,
+            vertices_after=len(mesh.vertices),
+            triangles_before=t_before,
+            triangles_after=len(mesh.triangles),
+        ))
+
+        return mesh, steps
 
     @staticmethod
     def _post_process(

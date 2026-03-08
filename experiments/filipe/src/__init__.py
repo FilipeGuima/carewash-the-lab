@@ -42,8 +42,15 @@ from experiments.filipe.src.meshing_pipeline import (
 # ── Mesh post-processing ────────────────────────────────────
 from experiments.filipe.src.mesh_postprocessing import (
     BlendRegion,
+    DualMorphParams,
+    DualMorphResult,
+    DualPoissonMorpher,
+    FootprintWallExtruder,
     MeshRegionBlender,
+    MeshRepairer,
     MeshWallExtruder,
+    MorphTargetBlender,
+    WallStitcher,
 )
 
 __all__ = [
@@ -75,6 +82,13 @@ __all__ = [
     "PoissonReconstructionStrategy",
     # Post-processing
     "BlendRegion",
+    "DualMorphParams",
+    "DualMorphResult",
+    "DualPoissonMorpher",
+    "FootprintWallExtruder",
     "MeshRegionBlender",
+    "MeshRepairer",
     "MeshWallExtruder",
+    "MorphTargetBlender",
+    "WallStitcher",
 ]
