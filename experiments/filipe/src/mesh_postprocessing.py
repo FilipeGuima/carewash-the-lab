@@ -786,6 +786,8 @@ class FootprintWallExtruder:
         z_floor: float = 0.0,
         alpha: float = 0.3,
         contour_resolution: float = 0.02,
+        vertex_mask: Optional[np.ndarray] = None,
+        hull_inset: float = 0.0,
         verbose: bool = True,
     ) -> o3d.geometry.TriangleMesh:
         """Extrude flat walls from the XY footprint down to z_floor.
@@ -799,6 +801,17 @@ class FootprintWallExtruder:
                         Resample the contour so wall vertices are spaced
                         at most this far apart (metres). Finer = smoother
                         walls but more triangles.
+            vertex_mask:
+                        Optional boolean array (length = num vertices).
+                        If provided, only vertices where mask is True are
+                        used for the footprint hull.  This lets you exclude
+                        mirror/feature vertices so walls follow the car
+                        body and mirrors protrude beyond the walls.
+            hull_inset:
+                        Shrink the hull inward by this distance (metres)
+                        using a negative Shapely buffer.  Helps ensure
+                        walls sit inside protruding features even when the
+                        Poisson reconstruction has a slight halo.
             verbose:    Print stats.
 
         Returns:
@@ -808,13 +821,16 @@ class FootprintWallExtruder:
         tris = np.asarray(mesh.triangles)
 
         # ── 1. Get 2D footprint via alpha shape ──────────────────
-        tm = _o3d_to_trimesh(mesh)
-        # Project to XY by creating a 2D point cloud
-        pts_2d = verts[:, :2]
+        # Select which vertices contribute to the footprint
+        if vertex_mask is not None:
+            pts_2d = verts[vertex_mask, :2]
+            if verbose:
+                print(f"  FootprintWallExtruder: using {pts_2d.shape[0]:,} / "
+                      f"{len(verts):,} verts for footprint (mask applied)")
+        else:
+            pts_2d = verts[:, :2]
 
-        # Use trimesh's alpha shape for the 2D outline
         from shapely.geometry import MultiPoint
-        from shapely.ops import unary_union
 
         mp = MultiPoint(pts_2d)
         # concave_hull with ratio: 0=tight, 1=convex
@@ -827,11 +843,20 @@ class FootprintWallExtruder:
         except Exception:
             footprint = mp.convex_hull
 
+        # Optionally shrink the hull inward
+        if hull_inset > 0:
+            shrunk = footprint.buffer(-hull_inset)
+            if not shrunk.is_empty and shrunk.area > 0:
+                footprint = shrunk
+                if verbose:
+                    print(f"    Hull inset: {hull_inset:.3f}m applied")
+
         # Extract the exterior contour coordinates
         contour = np.array(footprint.exterior.coords)[:-1]  # remove closing duplicate
 
         if verbose:
-            print(f"  FootprintWallExtruder:")
+            if vertex_mask is None:
+                print(f"  FootprintWallExtruder:")
             print(f"    Footprint: {len(contour)} contour points")
 
         # ── 2. Resample contour for uniform spacing ──────────────

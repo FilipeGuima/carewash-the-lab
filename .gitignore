@@ -127,6 +127,7 @@ experiments/**/journal
 # AI / project memory
 # =========================
 CLAUDE.md
+session_summary.md
 
 # =========================
 # Misc
