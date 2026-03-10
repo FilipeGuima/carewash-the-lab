@@ -51,14 +51,26 @@ CONFIG = dict(
     ROOF_COVERAGE_THRESHOLD=0.40,   # below this → roof GAP detected
     ROOF_GRID_RES=0.05,             # grid cell size (m) for coverage map
 
+    # Front/rear face gap detection & patching (vertical equivalent of roof patch)
+    FACE_COVERAGE_THRESHOLD=0.50,   # below this fraction -> front/rear face patch generated
+    FACE_GRID_RES=0.02,             # 2 cm patch grid (vertical faces)
+    FACE_X_BAND=0.10,               # X band width to sample for coverage check (m)
+
     # Roof patch
     ROOF_SPIKE_TRIM_PCT=99.0,       # remove scan points above this Z percentile
     ROOF_FILL_PCT=97.0,             # generate flat patch at this Z percentile height
     ROOF_PATCH_GRID_RES=0.02,       # 2 cm grid (V7 was 4 cm — denser = harder to trim)
 
     # Adaptive cloud thinning (NEW — replaces post-mesh decimate/smooth/snap)
-    BODY_VOXEL=0.030,               # 3 cm for body panels → smooth Poisson output
-    FEATURE_VOXEL=0.005,            # 5 mm for mirror/bumper zones → preserve detail
+    BODY_VOXEL=0.030,               # 3 cm for body panels -> smooth Poisson output
+    FEATURE_VOXEL=0.005,            # 5 mm for mirror zones -> preserve detail
+    BUMPER_VOXEL=0.030,             # 3 cm for bumper zones — hull patch covers the face, no corrugation
+    TRANSITION_VOXEL=0.015,         # 1.5 cm transition band around mirrors
+    TRANSITION_WIDTH=0.15,          # 15 cm wide gradient band each side of mirror boundary
+
+    # Front/rear convex hull face patches (replaces 1cm voxel corrugation fix)
+    BUMPER_PATCH_GRID_RES=0.020,    # 2 cm grid for front/rear hull patches
+    BUMPER_PATCH_X_PCT=2.0,         # use 2nd/98th pct of bumper zone X as fill position
 
     # Meshing
     POISSON_DEPTH=9,                # back to 9 — bumper zone now uniform 3cm density
@@ -134,42 +146,107 @@ def _adaptive_thin_cloud(
     zones: dict,
     body_voxel: float,
     feature_voxel: float,
+    bumper_voxel: float,
+    transition_voxel: float,
+    transition_width: float,
 ) -> o3d.geometry.PointCloud:
-    """Thin the cloud adaptively: mirrors->fine detail, everything else->smooth.
+    """Thin the cloud with a 4-tier density gradient to avoid hard jumps.
 
-    Only the Y-axis mirror zones get feature-level voxel (0.5 cm) so Poisson
-    preserves mirror detail. Front/rear bumper zones use body_voxel (3 cm) —
-    same as doors/hood — which eliminates the density discontinuity at the
-    front_x / rear_x boundary and prevents Poisson from leaving holes there.
-    The bumper fill is guided by the cleaned PCD points (smooth, no overhang).
+    Tiers (evaluated in priority order):
+      1. Mirror zone (Y extremes)          : feature_voxel  (0.5 cm) — mirror detail
+      2. Front/rear bumper (X extremes)    : bumper_voxel   (1.0 cm) — real scan, closes faces
+      3. Transition band (15 cm near mirrors): transition_voxel (1.5 cm) — bridges density gap
+      4. Body zone (everything else)       : body_voxel     (3.0 cm) — smooth panels
+
+    Front/rear zones use 1 cm (not body 3 cm) so Poisson has enough real scan
+    points to close the bumper faces without a synthetic flat patch.
     """
     pts = np.asarray(cleaned.points)
+    y_lo = zones["mirror_y_lo"]
+    y_hi = zones["mirror_y_hi"]
 
-    # Only Y-mirror zones get fine detail — NOT front/rear X zones.
-    # Front/rear bumpers get body_voxel so there is no density jump at the
-    # zone boundary that would cause Poisson holes.
-    mirror_mask = (
-        (pts[:, 1] <= zones["mirror_y_lo"]) |
-        (pts[:, 1] >= zones["mirror_y_hi"])
+    dist_lo = pts[:, 1] - y_lo   # positive = outside mirror (body side)
+    dist_hi = y_hi - pts[:, 1]   # positive = outside mirror (body side)
+
+    inside_mirror = (pts[:, 1] <= y_lo) | (pts[:, 1] >= y_hi)
+
+    # Front/rear X zones (non-mirror): 1 cm — real bumper scan density
+    front_rear = (
+        ((pts[:, 0] <= zones["front_x"]) | (pts[:, 0] >= zones["rear_x"]))
+        & ~inside_mirror
     )
 
-    # Mirror region: keep at near-scan resolution (5 mm thin)
-    feat_pcd = o3d.geometry.PointCloud()
-    feat_pcd.points = o3d.utility.Vector3dVector(pts[mirror_mask])
-    if feature_voxel > 0:
-        feat_pcd = feat_pcd.voxel_down_sample(feature_voxel)
+    # Transition: within 15 cm of mirror boundary, not already mirror or bumper
+    near_lo = (~inside_mirror) & (~front_rear) & (dist_lo >= 0) & (dist_lo < transition_width)
+    near_hi = (~inside_mirror) & (~front_rear) & (dist_hi >= 0) & (dist_hi < transition_width)
+    transition_mask = near_lo | near_hi
 
-    # Everything else (body + bumpers): 3 cm voxel -> smooth Poisson output,
-    # no density gap, bumper fill stays within scan extent.
-    body_pcd = o3d.geometry.PointCloud()
-    body_pcd.points = o3d.utility.Vector3dVector(pts[~mirror_mask])
-    body_pcd = body_pcd.voxel_down_sample(body_voxel)
+    body_mask = ~inside_mirror & ~front_rear & ~transition_mask
 
-    combined = feat_pcd + body_pcd
-    print(f"    Adaptive thin: {len(cleaned.points):,} -> {len(combined.points):,} pts "
-          f"(body+bumpers={len(body_pcd.points):,} @ {body_voxel*100:.0f}cm, "
-          f"mirrors={len(feat_pcd.points):,} @ {feature_voxel*100:.1f}cm)")
+    def _thin(mask: np.ndarray, voxel: float) -> o3d.geometry.PointCloud:
+        pcd = o3d.geometry.PointCloud()
+        pcd.points = o3d.utility.Vector3dVector(pts[mask])
+        return pcd.voxel_down_sample(voxel) if voxel > 0 else pcd
+
+    feat_pcd   = _thin(inside_mirror,   feature_voxel)
+    bumper_pcd = _thin(front_rear,      bumper_voxel)
+    trans_pcd  = _thin(transition_mask, transition_voxel)
+    body_pcd   = _thin(body_mask,       body_voxel)
+
+    combined = feat_pcd + bumper_pcd + trans_pcd + body_pcd
+    print(f"    Adaptive thin: {len(cleaned.points):,} -> {len(combined.points):,} pts")
+    print(f"      mirror={len(feat_pcd.points):,}@{feature_voxel*100:.1f}cm  "
+          f"bumper={len(bumper_pcd.points):,}@{bumper_voxel*100:.0f}cm  "
+          f"transition={len(trans_pcd.points):,}@{transition_voxel*100:.1f}cm  "
+          f"body={len(body_pcd.points):,}@{body_voxel*100:.0f}cm")
     return combined
+
+
+def _remove_mirror_floaters(
+    mesh: o3d.geometry.TriangleMesh,
+    cleaned_pcd: o3d.geometry.PointCloud,
+    zones: dict,
+    max_dist: float = 0.05,
+) -> o3d.geometry.TriangleMesh:
+    """Remove mirror zone triangles that are far from any actual scan point.
+
+    Poisson extrapolates beyond the input cloud, filling gaps between scan rows
+    with geometry that was never scanned. For the mirror zones specifically this
+    creates extra protruding faces. Any mirror vertex more than max_dist (5 cm)
+    from the nearest cleaned PCD point is considered extrapolated and removed.
+    """
+    pts = np.asarray(cleaned_pcd.points)
+    verts = np.asarray(mesh.vertices)
+    tris = np.asarray(mesh.triangles)
+
+    mirror_v_mask = (
+        (verts[:, 1] <= zones["mirror_y_lo"]) |
+        (verts[:, 1] >= zones["mirror_y_hi"])
+    )
+    mirror_idx = np.where(mirror_v_mask)[0]
+    if len(mirror_idx) == 0:
+        print("    Mirror floater removal: no mirror vertices.")
+        return mesh
+
+    tree = cKDTree(pts)
+    dists, _ = tree.query(verts[mirror_idx], k=1)
+
+    floater = np.zeros(len(verts), dtype=bool)
+    floater[mirror_idx[dists > max_dist]] = True
+    n_floater = int(floater.sum())
+
+    if n_floater == 0:
+        print(f"    Mirror floater removal: all mirror verts within {max_dist*100:.0f}cm of scan.")
+        return mesh
+
+    bad_tri_mask = floater[tris].any(axis=1)
+    n_tri_removed = int(bad_tri_mask.sum())
+    mesh.remove_triangles_by_mask(bad_tri_mask)
+    mesh.remove_unreferenced_vertices()
+    mesh.compute_vertex_normals()
+    print(f"    Mirror floater removal: removed {n_floater:,} verts / {n_tri_removed:,} tris "
+          f"(>{max_dist*100:.0f}cm from scan)")
+    return mesh
 
 
 def _detect_roof_gap(
@@ -196,6 +273,63 @@ def _detect_roof_gap(
     occupied = len(set(zip(xi, yi)))
     coverage = occupied / total
     return coverage < coverage_threshold, coverage
+
+
+def _detect_face_gap(
+    pts: np.ndarray,
+    x_val: float,
+    x_band: float,
+    grid_res: float,
+    coverage_threshold: float,
+) -> tuple[bool, float]:
+    """Check if the front or rear vertical face has sparse scan coverage.
+
+    Slices the cloud in an X band around x_val and measures Y-Z grid coverage.
+    Returns (has_gap, coverage_fraction).
+    """
+    band = pts[(pts[:, 0] >= x_val - x_band) & (pts[:, 0] <= x_val + x_band)]
+    if len(band) == 0:
+        return True, 0.0
+    y_lo, y_hi = np.percentile(pts[:, 1], [5, 95])
+    z_lo, z_hi = np.percentile(pts[:, 2], [10, 90])
+    y_bins = max(1, int(np.ceil((y_hi - y_lo) / grid_res)))
+    z_bins = max(1, int(np.ceil((z_hi - z_lo) / grid_res)))
+    yi = np.clip(((band[:, 1] - y_lo) / grid_res).astype(int), 0, y_bins - 1)
+    zi = np.clip(((band[:, 2] - z_lo) / grid_res).astype(int), 0, z_bins - 1)
+    occupied = len(set(zip(yi, zi)))
+    coverage = occupied / (y_bins * z_bins)
+    return coverage < coverage_threshold, coverage
+
+
+def _generate_face_patch(
+    pts: np.ndarray,
+    fill_x: float,
+    normal_x: float,
+    grid_res: float = 0.02,
+) -> o3d.geometry.PointCloud:
+    """Generate a dense flat vertical patch at fill_x to close a front/rear gap.
+
+    Covers the Y-Z extent of the car at fill_x, with normals pointing along X.
+    This is the vertical equivalent of the roof patch.
+    """
+    y_lo, y_hi = np.percentile(pts[:, 1], [5, 95])
+    z_lo, z_hi = np.percentile(pts[:, 2], [5, 85])  # exclude floor and roof spikes
+
+    ys = np.arange(y_lo, y_hi, grid_res)
+    zs = np.arange(z_lo, z_hi, grid_res)
+    yg, zg = np.meshgrid(ys, zs)
+    patch_xyz = np.column_stack([
+        np.full(yg.size, fill_x),
+        yg.ravel(),
+        zg.ravel(),
+    ])
+    patch_normals = np.zeros_like(patch_xyz)
+    patch_normals[:, 0] = normal_x  # forward (-1) for front, backward (+1) for rear
+
+    pcd = o3d.geometry.PointCloud()
+    pcd.points = o3d.utility.Vector3dVector(patch_xyz)
+    pcd.normals = o3d.utility.Vector3dVector(patch_normals)
+    return pcd
 
 
 def _generate_roof_patch(
@@ -254,6 +388,90 @@ def _generate_roof_patch(
     pcd.points = o3d.utility.Vector3dVector(patch_xyz)
     pcd.normals = o3d.utility.Vector3dVector(patch_normals)
     return pcd
+
+
+def _generate_bumper_patch(
+    pts: np.ndarray,
+    front_x: float,
+    rear_x: float,
+    x_band_pct: float = 2.0,
+    grid_res: float = 0.02,
+) -> o3d.geometry.PointCloud:
+    """Generate convex-hull Y-Z envelope patches for front and rear faces.
+
+    Instead of a uniform voxel grid (which creates corrugated Poisson ridges),
+    this takes the actual Y-Z silhouette of the bumper scan points and fills it
+    with a dense grid at the outermost X position. Poisson then reconstructs
+    a smooth continuous face from this silhouette, not a corrugated one.
+
+    Two patches are generated (front + rear) and returned merged.
+    """
+    from scipy.spatial import ConvexHull
+    from shapely.geometry import MultiPoint
+    from matplotlib.path import Path
+
+    combined = o3d.geometry.PointCloud()
+
+    for label, zone_pts, fill_x, normal_dir in [
+        ("front", pts[pts[:, 0] <= front_x], None, -1.0),
+        ("rear",  pts[pts[:, 0] >= rear_x],  None, +1.0),
+    ]:
+        if len(zone_pts) < 10:
+            print(f"    Bumper patch {label}: too few pts ({len(zone_pts)}), skipping.")
+            continue
+
+        # Place patch at the actual outermost X of the zone (2nd/98th pct — robust to noise)
+        if normal_dir < 0:  # front: use min X
+            fill_x = float(np.percentile(zone_pts[:, 0], x_band_pct))
+        else:               # rear: use max X
+            fill_x = float(np.percentile(zone_pts[:, 0], 100.0 - x_band_pct))
+
+        # Convex hull in Y-Z space = actual silhouette of the bumper face
+        yz = zone_pts[:, 1:]  # Y, Z columns
+        try:
+            hull = ConvexHull(yz)
+            hull_yz = yz[hull.vertices]
+        except Exception:
+            hull_yz = yz
+
+        mp = MultiPoint(hull_yz)
+        footprint = mp.convex_hull
+        if footprint.is_empty or footprint.geom_type in ("Point", "LineString"):
+            print(f"    Bumper patch {label}: degenerate convex hull, skipping.")
+            continue
+
+        coords = np.array(footprint.exterior.coords)
+        y_lo, z_lo = coords[:, 0].min(), coords[:, 1].min()
+        y_hi, z_hi = coords[:, 0].max(), coords[:, 1].max()
+
+        poly_path = Path(coords)
+        ys = np.arange(y_lo, y_hi, grid_res)
+        zs = np.arange(z_lo, z_hi, grid_res)
+        yg, zg = np.meshgrid(ys, zs)
+        grid_pts = np.column_stack([yg.ravel(), zg.ravel()])
+        inside = poly_path.contains_points(grid_pts)
+        grid_pts = grid_pts[inside]
+
+        if len(grid_pts) == 0:
+            print(f"    Bumper patch {label}: no interior points, skipping.")
+            continue
+
+        patch_xyz = np.column_stack([
+            np.full(len(grid_pts), fill_x),
+            grid_pts[:, 0],   # Y
+            grid_pts[:, 1],   # Z
+        ])
+        patch_normals = np.zeros_like(patch_xyz)
+        patch_normals[:, 0] = normal_dir
+
+        patch_pcd = o3d.geometry.PointCloud()
+        patch_pcd.points = o3d.utility.Vector3dVector(patch_xyz)
+        patch_pcd.normals = o3d.utility.Vector3dVector(patch_normals)
+        combined = combined + patch_pcd
+        print(f"    Bumper patch {label}: {len(patch_xyz):,} pts at X={fill_x:.3f}m "
+              f"(Y=[{y_lo:.2f},{y_hi:.2f}], Z=[{z_lo:.2f},{z_hi:.2f}])")
+
+    return combined
 
 
 def _snap_zone_to_original(
@@ -409,6 +627,9 @@ def run_pipeline(cfg: dict) -> None:
         zones,
         body_voxel=cfg["BODY_VOXEL"],
         feature_voxel=cfg["FEATURE_VOXEL"],
+        bumper_voxel=cfg["BUMPER_VOXEL"],
+        transition_voxel=cfg["TRANSITION_VOXEL"],
+        transition_width=cfg["TRANSITION_WIDTH"],
     )
 
     # ── STEP 2: Roof gap detection & patching ───────────────────────
@@ -454,6 +675,23 @@ def run_pipeline(cfg: dict) -> None:
     else:
         print("    No roof gap — using thinned cloud directly.")
 
+    # ── STEP 2b: Front/rear bumper convex hull patches ───────────────
+    print("\n[2b] Front/rear bumper hull patches...")
+    bumper_patch = _generate_bumper_patch(
+        pts=np.asarray(cleaned.points),   # use full cleaned PCD for accurate Y-Z silhouette
+        front_x=zones["front_x"],
+        rear_x=zones["rear_x"],
+        x_band_pct=cfg["BUMPER_PATCH_X_PCT"],
+        grid_res=cfg["BUMPER_PATCH_GRID_RES"],
+    )
+    if len(bumper_patch.points) > 0:
+        n_before = len(meshing_cloud.points)
+        meshing_cloud = meshing_cloud + bumper_patch
+        print(f"    Merged bumper patch: {n_before:,} + {len(bumper_patch.points):,} "
+              f"= {len(meshing_cloud.points):,} pts")
+    else:
+        print("    No bumper patches generated.")
+
     # ── STEP 3: Poisson reconstruction ─────────────────────────────
     print("\n[3] Poisson reconstruction...")
     mesh_params = MeshingParams(
@@ -482,35 +720,18 @@ def run_pipeline(cfg: dict) -> None:
     )
     smoothed.compute_vertex_normals()
 
-    # ── STEP 5: Mirror / front-rear zone snap ───────────────────────
-    # BLEND_WIDTH=2cm (was 10cm in V7) — only cosmetic seam, no body roughness.
-    print("\n[5] Feature zone snap (mirrors + front/rear)...")
-    v_orig = np.asarray(base_mesh.vertices)
-    tree_orig = cKDTree(v_orig)
-    v_out = np.asarray(smoothed.vertices).copy()
+    # ── STEP 5: No snap needed ──────────────────────────────────────
+    # Mirrors are preserved by 0.5 cm voxel thinning → Poisson already
+    # reconstructs them faithfully. Bumpers use 3 cm voxel → smooth fill.
+    # Snapping back to base_mesh was causing duplicate/collapsed vertices
+    # (degenerate triangles → holes) when the snap zone covers >40% of verts.
+    n_mirror = 0
+    n_fr = 0
+    print("\n[5] Snap skipped — mirror detail preserved via 0.5 cm voxel cloud.")
 
-    mirror_mask = (
-        (v_out[:, 1] <= zones["mirror_y_lo"]) |
-        (v_out[:, 1] >= zones["mirror_y_hi"])
-    )
-    v_out, n_mirror = _snap_zone_to_original(
-        v_out, mirror_mask, v_orig,
-        cfg["MIRROR_SNAP_RADIUS"], cfg["BLEND_WIDTH"], tree_orig,
-    )
-    print(f"    Mirror snapped: {n_mirror:,} / {mirror_mask.sum():,} verts")
-
-    fr_mask = (
-        (v_out[:, 0] <= zones["front_x"]) |
-        (v_out[:, 0] >= zones["rear_x"])
-    ) & ~mirror_mask
-    v_out, n_fr = _snap_zone_to_original(
-        v_out, fr_mask, v_orig,
-        cfg["FRONT_REAR_SNAP_RADIUS"], cfg["BLEND_WIDTH"], tree_orig,
-    )
-    print(f"    Front/rear snapped: {n_fr:,} / {fr_mask.sum():,} verts")
-
-    smoothed.vertices = o3d.utility.Vector3dVector(v_out)
-    smoothed.compute_vertex_normals()
+    # ── STEP 5b: Mirror overhang clip ───────────────────────────────
+    print("\n[5b] Mirror floater removal (remove extrapolated geometry >5cm from scan)...")
+    smoothed = _remove_mirror_floaters(smoothed, cleaned, zones, max_dist=0.10)
 
     # ── STEP 6: Spike removal ───────────────────────────────────────
     print("\n[6] Spike removal...")
@@ -523,7 +744,10 @@ def run_pipeline(cfg: dict) -> None:
           np.linalg.norm(t0 - t2, axis=1)]
     aspect = np.maximum(el[0], np.maximum(el[1], el[2])) / np.clip(
         np.minimum(el[0], np.minimum(el[1], el[2])), 1e-10, None)
-    spike = (areas > np.percentile(areas, 99.5)) | (aspect > 50.0)
+    # Only remove genuinely huge triangles (area outliers).
+    # Do NOT filter by aspect ratio — long thin triangles at density-zone
+    # transitions are valid surface bridges; removing them creates holes.
+    spike = areas > np.percentile(areas, 99.5)
     print(f"    Removing {spike.sum():,} spike triangles")
     if spike.sum() > 0:
         smoothed.remove_triangles_by_mask(spike)
@@ -673,11 +897,11 @@ def run_pipeline(cfg: dict) -> None:
 
     _save_diagnostic(
         stages=[
-            ("Cleaned PCD",            cleaned),
-            ("Thinned cloud (V8)",      thinned),
-            ("After roof patch",        meshing_cloud),
-            ("Base mesh (Poisson)",     base_mesh),
-            ("Final (walls+repair)",    mesh_final),
+            ("Cleaned PCD",              cleaned),
+            ("Thinned cloud (V8)",        thinned),
+            ("After roof+bumper patches", meshing_cloud),
+            ("Base mesh (Poisson)",       base_mesh),
+            ("Final (walls+repair)",      mesh_final),
         ],
         title=title,
         save_path=diag_path,
