@@ -315,7 +315,7 @@ def estimate_normals (pcd):
 
     return pcd
 
-pcd_path = "pcd/wut/GEFUSEERD_2026-02-21_16-20-19-new_cleaned_20260225_150422.pcd"
+pcd_path = "output/cleaned_pcd/GEFUSEERD_2026-02-21_16-20-19-new_cleaned_20260225_150422.pcd"
 
 pcd = o3d.io.read_point_cloud(pcd_path)
 
@@ -375,4 +375,4 @@ semi_downsample = right_pcd + middle_pcd + left_pcd
 
 # semi_downsample = estimate_normals(semi_downsample)
 
-o3d.io.write_point_cloud("pcd/wut/side_filtered.pcd", semi_downsample.voxel_down_sample(voxel_size=0.05))
+o3d.io.write_point_cloud("output/cleaned_pcd/side_filtered.pcd", semi_downsample.voxel_down_sample(voxel_size=0.05))

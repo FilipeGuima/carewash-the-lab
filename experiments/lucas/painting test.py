@@ -40,7 +40,7 @@ def paint_points_by_y_coordinate(pcd, x_value, y_value, z_value, tolerance=0.05)
 
 
 
-pcd_path = "pcd/wut/Amarok met schuim VGA_cleaned_20260211_175351.pcd"
+pcd_path = "output/cleaned_pcd/Amarok met schuim VGA_cleaned_20260211_175351.pcd"
 
 pcd = o3d.io.read_point_cloud(pcd_path)
 
