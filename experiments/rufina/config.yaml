@@ -14,8 +14,24 @@
 # These define the maximum expected vehicle dimensions
 # Vehicles larger than these will be flagged for review
 
+#save with a predifined folder with a timestamp
+#highlight different mesh of just the wheels,to clean them first to win time and then of the whjole car(limit for all 30 sec)
+#mvp - mesh with curtain from top of the wheel and open tow bar
+#dont remove the tow bar during the mesh with a curtain
+#.std comes always with the car with a soap
+#add the scale the parameter from 10 to 1000 or smth like this
+#error  handling to show the something wrong
+
+#wheel_curtain:
+#  safety_margin: 0.09          # 5cm above wheel top
+#  tow_bar_min_points: 50       # minimum points to detect tow bar
+#  fallback_height_ratio: 0.20  # 20% of car height if no wheels detected
+
+
+scale_factor: 1000 #1 for meters, 1000 for mm
+
 physical_constraints:
-  max_car_length: 6.0      # meters - Maximum front-to-back length
+  max_car_length: 2.0      # meters - Maximum front-to-back length
   max_car_width: 2.5       # meters - Maximum side-to-side width
   max_car_height: 2.5      # meters - Maximum ground-to-roof height
   curtain_height: 0.10     # meters - Clearance from floor to ignore
@@ -26,7 +42,7 @@ physical_constraints:
 
 data_quality:
   min_points_remaining: 50000  # Minimum number of points required for a valid scan
-  voxel_size: 0.04             # meters - 4cm resolution (recommended: 0.03-0.05)
+  voxel_size: 0.04             # dowmsample average of points. meters - 4cm resolution (recommended: 0.03-0.05)
 
 # ============================================
 # NOISE DETECTION PARAMETERS
@@ -34,8 +50,8 @@ data_quality:
 
 noise_detection:
   # Statistical outlier removal
-  outlier_neighbors: 100       # Number of neighbors to analyze (recommended: 15-30)
-  outlier_std_ratio: 1.3       # Standard deviation threshold (recommended: 1.5-3.0)
+  outlier_neighbors: 140      # Number of neighbors to analyze (recommended: 15-30)
+  outlier_std_ratio: 0.9    # Standard deviation threshold (recommended: 1.5-3.0)
 
   # Clustering parameters
   cluster_min_points: 50       # Minimum points to form a cluster (recommended: 30-100)
