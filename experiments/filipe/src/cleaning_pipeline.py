@@ -45,6 +45,14 @@ class PipelineParams:
     floor_band_width: float = 0.05
     floor_band_search_max: float = 0.5
 
+    # DBSCAN cluster strategy
+    # True  → keep only the single largest cluster (original behaviour,
+    #          safe for clean single-object scans).
+    # False → keep ALL clusters with >= dbscan_min_cluster points
+    #          (better for fragmented scans where mirrors or bumpers
+    #          end up in a separate DBSCAN component).
+    dbscan_keep_largest_only: bool = True
+
     # Fixed (geometric / scanner-dependent)
     z_min: float = -0.05
     z_max: float = 2.0
@@ -389,10 +397,22 @@ class CleaningPipeline:
         if labels.max() < 0:
             # All noise — return empty cloud
             pcd = pcd.select_by_index([])
-        else:
+        elif params.dbscan_keep_largest_only:
+            # Original behaviour: keep only the single largest cluster
             unique, counts = np.unique(labels[labels >= 0], return_counts=True)
             largest_label = unique[np.argmax(counts)]
             pcd = pcd.select_by_index(np.where(labels == largest_label)[0])
+        else:
+            # Multi-cluster: keep all clusters >= dbscan_min_cluster points.
+            # Better for fragmented scans where features (mirrors, bumpers)
+            # form a separate DBSCAN component from the car body.
+            unique, counts = np.unique(labels[labels >= 0], return_counts=True)
+            keep_labels = unique[counts >= params.dbscan_min_cluster]
+            if len(keep_labels) == 0:
+                # Fallback: keep the largest even if below threshold
+                keep_labels = unique[np.argmax(counts):np.argmax(counts) + 1]
+            keep_mask = np.isin(labels, keep_labels)
+            pcd = pcd.select_by_index(np.where(keep_mask)[0])
 
         after = len(pcd.points)
         return pcd, PipelineStepResult("DBSCAN cluster", before, after)

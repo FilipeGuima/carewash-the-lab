@@ -788,6 +788,7 @@ class FootprintWallExtruder:
         contour_resolution: float = 0.02,
         vertex_mask: Optional[np.ndarray] = None,
         hull_inset: float = 0.0,
+        uniform_z_top: Optional[float] = None,
         verbose: bool = True,
     ) -> o3d.geometry.TriangleMesh:
         """Extrude flat walls from the XY footprint down to z_floor.
@@ -812,6 +813,11 @@ class FootprintWallExtruder:
                         using a negative Shapely buffer.  Helps ensure
                         walls sit inside protruding features even when the
                         Poisson reconstruction has a slight halo.
+            uniform_z_top:
+                        If provided, ALL wall-top vertices use this single
+                        Z value instead of per-point MAX Z lookup. Produces
+                        perfectly straight, horizontal wall tops (e.g. for
+                        a Z-curtain from the car's lowest point to floor).
             verbose:    Print stats.
 
         Returns:
@@ -879,20 +885,25 @@ class FootprintWallExtruder:
         n_contour = len(contour)
 
         # ── 3. For each contour point, find the Z at the mesh surface ─
-        #    Use the max Z of nearby mesh vertices
         from scipy.spatial import cKDTree
-        tree = cKDTree(verts[:, :2])
 
-        z_top = np.full(n_contour, z_floor)
-        for i, pt in enumerate(contour):
-            # Find vertices within a small radius
-            idx = tree.query_ball_point(pt, r=0.1)
-            if idx:
-                z_top[i] = verts[idx, 2].max()
-            else:
-                # Fallback: nearest vertex
-                _, nearest = tree.query(pt, k=1)
-                z_top[i] = verts[nearest, 2]
+        if uniform_z_top is not None:
+            z_top = np.full(n_contour, uniform_z_top)
+            if verbose:
+                print(f"    Uniform z_top: {uniform_z_top:.3f}m (curtain mode)")
+        else:
+            #    Use the max Z of nearby mesh vertices
+            tree = cKDTree(verts[:, :2])
+            z_top = np.full(n_contour, z_floor)
+            for i, pt in enumerate(contour):
+                # Find vertices within a small radius
+                idx = tree.query_ball_point(pt, r=0.1)
+                if idx:
+                    z_top[i] = verts[idx, 2].max()
+                else:
+                    # Fallback: nearest vertex
+                    _, nearest = tree.query(pt, k=1)
+                    z_top[i] = verts[nearest, 2]
 
         # ── 4. Build wall mesh ───────────────────────────────────
         n_orig_verts = len(verts)
