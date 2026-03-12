@@ -20,6 +20,8 @@ MAX_CAR_LENGTH = 6.0      # meters - Maximum front-to-back length
 MAX_CAR_WIDTH = 2.5       # meters - Maximum side-to-side width
 MAX_CAR_HEIGHT = 2.5      # meters - Maximum ground-to-roof height
 
+SCALING_FACTOR = 1000
+
 # Height below the car to ignore (prevents cleaning the undercarriage)
 CURTAIN_HEIGHT = 0.15     # meters - Clearance from floor to ignore
 CURTAIN_CAR_DETECTION_HEIGHT = 0.05     # meters - Width at curtain level to check for car points
@@ -34,7 +36,7 @@ CURTAIN_LAYERS = 50     # Amount of point layers in the curtain (before downsamp
 MIN_POINTS_REMAINING = 50000
 
 # Voxel size for downsampling (smaller = more detail, slower processing)
-VOXEL_SIZE = 0.04         # meters - 4cm resolution (recommended: 0.03-0.05)
+VOXEL_SIZE = 0.07         # meters - 4cm resolution (recommended: 0.03-0.05)
 
 # ============================================
 # NOISE DETECTION PARAMETERS
@@ -107,7 +109,7 @@ POISSON_DEPTH = 9
 MESH_SMOOTHING_ITERATIONS = 2
 
 # Fill small holes in mesh (diameter in meters)
-FILL_HOLES_DIAMETER = 0.05    # 5cm - holes smaller than this will be filled
+FILL_HOLES_RADIUS = 0.2    # 5cm - holes smaller than this will be filled
 
 # ============================================
 # VALIDATION FLAGS
