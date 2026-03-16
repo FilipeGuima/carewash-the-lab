@@ -1,8 +1,9 @@
-"""pipeline_v9_4_mirrors_detailed.py -- Same as speed, but preserve mirror detail.
+"""pipeline_v9_4_mirrors_detailed.py -- Main pipeline with mirror detail preservation.
 
-Identical to speed version except:
+Features:
+  - Loads config from pipeline_config.yaml (all parameters overridable)
+  - Saves intermediate states for debugging (cleaned PCD, pre-mesh cloud, post-Poisson mesh)
   - After Poisson, mirror vertices are snapped back to original scan positions
-  - Uses vertex snapping (not separate mesh) to preserve topology
 
 Run from repo root or from experiments/filipe/:
     python experiments/filipe/pipeline_v9_4_mirrors_detailed.py
@@ -12,10 +13,12 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from datetime import datetime
 
 import numpy as np
 import open3d as o3d
+import yaml
 from scipy.spatial import cKDTree
 
 # ── Path setup ─────────────────────────────────────────────────────────────
@@ -26,7 +29,7 @@ if _REPO not in sys.path:
 
 os.chdir(_HERE)
 
-# ── Import shared functions (same as speed) ───────────────────────────────
+# ── Import shared functions ────────────────────────────────────────────────
 from pipeline_v9_2 import (
     _percentile_feature_zones,
     _adaptive_thin_cloud,
@@ -44,89 +47,56 @@ from pipeline_v9_4 import (
     _generate_floor_only,
 )
 
-# ── CONFIG (identical to speed) ────────────────────────────────────────────
-CONFIG = dict(
-    # Input
-    PCD_DIR="pcd-raw",
-    PICK=[],  # list of indices, or None/[] for all cars
 
-    # Roof gap detection
-    ROOF_Z_FRACTION=0.12,
-    ROOF_COVERAGE_THRESHOLD=0.40,
-    ROOF_GRID_RES=0.05,
+# ── Config loading ─────────────────────────────────────────────────────────
 
-    # Roof patch
-    ROOF_SPIKE_TRIM_PCT=99.0,
-    ROOF_FILL_PCT=97.0,
-    ROOF_PATCH_GRID_RES=0.03,
+def load_config(config_path: str | None = None) -> dict:
+    """Load configuration from YAML file.
 
-    # Adaptive cloud thinning - AGGRESSIVE (same as speed)
-    BODY_VOXEL=0.040,
-    FEATURE_VOXEL=0.010,
-    BUMPER_VOXEL=0.020,
-    TRANSITION_VOXEL=0.020,
-    TRANSITION_WIDTH=0.15,
+    Falls back to pipeline_config.yaml next to this script if no path given.
+    """
+    if config_path is None:
+        config_path = os.path.join(_HERE, "pipeline_config.yaml")
 
-    # Bumper depth-map patch
-    BUMPER_PATCH_GRID_RES=0.025,
-    BUMPER_DEPTH_INSET=0.005,
+    with open(config_path, "r") as f:
+        cfg = yaml.safe_load(f)
 
-    # Mirror detection
-    MIRROR_STRIP_WIDTH=0.20,
-    MIRROR_X_BIN_SIZE=0.05,
-    MIRROR_PROTRUSION_THRESH=0.10,
-    MIRROR_FRONT_X_PCT=45.0,
+    return cfg
 
-    # Mirror vertex snapping (preserves raw detail)
-    MIRROR_Y_MARGIN=0.05,
-    MIRROR_X_MARGIN=0.10,
-    MIRROR_Z_MIN=0.80,
-    MIRROR_SNAP_RADIUS=0.02,  # snap vertices within 2cm of raw points
 
-    # Smooth wall generation - COARSER (same as speed)
-    GAP_FILL_Z_RES=0.05,
-    GAP_FILL_X_RES=0.05,
-    WALL_SMOOTH_SIGMA=3.0,
-    WALL_OFFSET=0.015,
-    WALL_THICKNESS=0.03,
+# ── Intermediate saving ────────────────────────────────────────────────────
 
-    # Front/rear wall
-    FRONT_REAR_STRIP_WIDTH=0.15,
-    FRONT_REAR_Y_BIN_SIZE=0.05,
+def _should_save(cfg: dict, stage: str) -> bool:
+    """Check if a given intermediate stage should be saved."""
+    intermediates = cfg.get("save_intermediates", {})
+    if not intermediates.get("enabled", False):
+        return False
+    return intermediates.get("stages", {}).get(stage, False)
 
-    # Meshing - MAX SPEED (same as speed)
-    POISSON_DEPTH=6,
-    POISSON_SCALE=1.3,
-    POISSON_DENSITY_Q=0.002,
-    NORMAL_RADIUS=0.06,
-    NORMAL_MAX_NN=15,
 
-    # Dynamic feature zones
-    MIRROR_Y_PCT_LO=12.0,
-    MIRROR_Y_PCT_HI=88.0,
-    FRONT_REAR_X_PCT=8.0,
+def _save_intermediate(
+    cfg: dict,
+    car_name: str,
+    ts: str,
+    stage: str,
+    geometry: o3d.geometry.PointCloud | o3d.geometry.TriangleMesh,
+) -> None:
+    """Save an intermediate geometry (point cloud or mesh) to disk."""
+    out_dir = cfg.get("save_intermediates", {}).get("output_dir", "pcd-intermediates")
+    car_dir = os.path.join(out_dir, car_name, ts)
+    os.makedirs(car_dir, exist_ok=True)
 
-    # Z-Curtain (PCD-space)
-    Z_FLOOR=0.0,
-    CURTAIN_Z_PERCENTILE=10,
-    WALL_SPACING=0.03,
-    WALL_CONTOUR_RES=0.04,
-    WALL_HULL_ALPHA=0.3,
-    WALL_HULL_INSET=0.03,
-    ARCH_MARGIN=0.10,
-    CURTAIN_Z_MIN=0.70,
+    if isinstance(geometry, o3d.geometry.TriangleMesh):
+        path = os.path.join(car_dir, f"{stage}.stl")
+        o3d.io.write_triangle_mesh(path, geometry, write_ascii=False)
+    else:
+        path = os.path.join(car_dir, f"{stage}.pcd")
+        o3d.io.write_point_cloud(path, geometry, write_ascii=False)
 
-    # Skip optional steps (same as speed)
-    SKIP_BUMPER_PATCH=True,
+    print(f"    Saved {stage} -> {path}")
 
-    # Watertight repair
-    MAKE_WATERTIGHT=True,
 
-    # Output
-    OUT_DIR_MESHES="pcd-meshes",
-    VERSION="v9.4-mirrors",
-)
-
+# ── Helper functions ───────────────────────────────────────────────────────
 
 def _get_mirror_boxes(
     mirror_info: dict,
@@ -163,17 +133,11 @@ def _snap_mirror_vertices_to_raw(
     mirror_boxes: list,
     snap_radius: float = 0.02,
 ) -> o3d.geometry.TriangleMesh:
-    """Snap mesh vertices in mirror regions back to nearest raw scan points.
-
-    This preserves mesh topology while restoring original scan positions
-    in mirror regions (no smoothing artifacts).
-    """
+    """Snap mesh vertices in mirror regions back to nearest raw scan points."""
     verts = np.asarray(mesh.vertices).copy()
 
-    # Build KDTree from raw points
     kdtree = cKDTree(raw_pts)
 
-    # Find vertices in mirror regions
     in_mirror = np.zeros(len(verts), dtype=bool)
     for (x_lo, x_hi, y_lo, y_hi, z_min, side) in mirror_boxes:
         box_mask = (
@@ -188,7 +152,6 @@ def _snap_mirror_vertices_to_raw(
         print("    No mirror vertices found to snap")
         return mesh
 
-    # Snap each mirror vertex to nearest raw point
     snapped_count = 0
     for v_idx in mirror_indices:
         dist, nearest_idx = kdtree.query(verts[v_idx])
@@ -196,7 +159,6 @@ def _snap_mirror_vertices_to_raw(
             verts[v_idx] = raw_pts[nearest_idx]
             snapped_count += 1
 
-    # Update mesh
     mesh.vertices = o3d.utility.Vector3dVector(verts)
     mesh.compute_vertex_normals()
 
@@ -245,42 +207,29 @@ def _make_watertight(mesh: o3d.geometry.TriangleMesh) -> o3d.geometry.TriangleMe
         return mesh
 
 
-# ── Main pipeline (same as speed + mirror snap) ────────────────────────────
+# ── Main pipeline ──────────────────────────────────────────────────────────
 
 def process_single_car(cfg: dict, pcd_path: str, car_name: str) -> o3d.geometry.TriangleMesh:
     """Process a single car PCD file."""
     from experiments.filipe.src import CleaningPipeline, PipelineParams
     from experiments.filipe.src import MeshingPipeline, MeshingParams
 
+    car_start = time.perf_counter()
     ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     print(f"\nProcessing: {car_name} (mirror-detail mode)")
 
-    # ── STEP 0: Load & Clean (same as speed) ────────────────────────
+    # ── STEP 0: Load & Clean ──────────────────────────────────────────
     raw = o3d.io.read_point_cloud(pcd_path)
 
-    optimized_params = dict(
-        voxel_size=0.008,
-        ransac_dist=0.04,
-        stat_nb=10,
-        stat_std=3.3,
-        rad_nb=5,
-        rad_r=0.05,
-        dbscan_eps=0.10,
-        dbscan_min=20,
-        recovery_radius=0.001,
-        normal_z_thresh=0.77,
-        normal_filter_z_max=0.35,
-        floor_band_bin_size=0.5,
-        floor_band_width=0.08,
-        floor_band_search_max=0.56,
-        z_min=-0.05, z_max=2.0,
-        max_planes=3,
-        min_plane_pts=5000,
-    )
+    cleaning_cfg = cfg.get("cleaning", {})
     pipeline = CleaningPipeline()
-    result = pipeline.run(raw, PipelineParams(**optimized_params))
+    result = pipeline.run(raw, PipelineParams(**cleaning_cfg))
     cleaned = result.cleaned_cloud
     pts_clean = np.asarray(cleaned.points)
+
+    # ── SAVE: after_cleaning ──────────────────────────────────────────
+    if _should_save(cfg, "after_cleaning"):
+        _save_intermediate(cfg, car_name, ts, "1_after_cleaning", cleaned)
 
     # Feature zones
     zones = _percentile_feature_zones(
@@ -290,7 +239,7 @@ def process_single_car(cfg: dict, pcd_path: str, car_name: str) -> o3d.geometry.
         front_rear_pct=cfg["FRONT_REAR_X_PCT"],
     )
 
-    # Adaptive thinning (same as speed)
+    # Adaptive thinning
     thinned = _adaptive_thin_cloud(
         cleaned, zones,
         body_voxel=cfg["BODY_VOXEL"],
@@ -396,7 +345,11 @@ def process_single_car(cfg: dict, pcd_path: str, car_name: str) -> o3d.geometry.
     )
     meshing_cloud = meshing_cloud + floor_pcd
 
-    # Build mesh (same as speed version)
+    # ── SAVE: pre_mesh_cloud ──────────────────────────────────────────
+    if _should_save(cfg, "pre_mesh_cloud"):
+        _save_intermediate(cfg, car_name, ts, "2_pre_mesh_cloud", meshing_cloud)
+
+    # Build mesh
     mesh_params = MeshingParams(
         poisson_depth=cfg["POISSON_DEPTH"],
         poisson_scale=cfg["POISSON_SCALE"],
@@ -409,6 +362,10 @@ def process_single_car(cfg: dict, pcd_path: str, car_name: str) -> o3d.geometry.
     mesh_pipeline = MeshingPipeline()
     mesh_result = mesh_pipeline.run(meshing_cloud, mesh_params)
     base_mesh = mesh_result.mesh
+
+    # ── SAVE: after_poisson ───────────────────────────────────────────
+    if _should_save(cfg, "after_poisson"):
+        _save_intermediate(cfg, car_name, ts, "3_after_poisson", base_mesh)
 
     # ═══ MIRROR PRESERVATION: Snap mirror vertices to raw scan ═══
     mirror_boxes = _get_mirror_boxes(
@@ -426,7 +383,7 @@ def process_single_car(cfg: dict, pcd_path: str, car_name: str) -> o3d.geometry.
             snap_radius=cfg["MIRROR_SNAP_RADIUS"],
         )
 
-    # Quick spike removal (same as speed)
+    # Quick spike removal
     tv = np.asarray(base_mesh.vertices)
     ti = np.asarray(base_mesh.triangles)
     t0, t1, t2 = tv[ti[:, 0]], tv[ti[:, 1]], tv[ti[:, 2]]
@@ -436,36 +393,41 @@ def process_single_car(cfg: dict, pcd_path: str, car_name: str) -> o3d.geometry.
         base_mesh.remove_triangles_by_mask(spike)
         base_mesh.remove_unreferenced_vertices()
 
-    # Minimal cleanup (same as speed)
+    # Minimal cleanup
     base_mesh.remove_degenerate_triangles()
     base_mesh.remove_non_manifold_edges()
     base_mesh.compute_vertex_normals()
 
-    # Watertight repair (same as speed)
+    # Watertight repair
     if cfg.get("MAKE_WATERTIGHT", True):
         base_mesh = _make_watertight(base_mesh)
 
-    # Export STL
+    # Export final STL
     stl_name = f"{car_name}_{cfg['VERSION']}_{ts}.stl"
     stl_path = os.path.join(cfg["OUT_DIR_MESHES"], stl_name)
     os.makedirs(cfg["OUT_DIR_MESHES"], exist_ok=True)
     o3d.io.write_triangle_mesh(stl_path, base_mesh, write_ascii=False)
 
-    print(f"Done: {stl_path}")
+    car_elapsed = time.perf_counter() - car_start
+    print(f"Done: {stl_path}  ({car_elapsed:.1f}s)")
     return base_mesh
 
 
-def run_pipeline(cfg: dict) -> list:
+def run_pipeline(cfg: dict | None = None) -> list:
     """Run pipeline on selected cars.
+
+    If cfg is None, loads from pipeline_config.yaml.
 
     PICK can be:
       - None or []: process all cars
       - [0, 2, 5]: process specific indices
       - [0]: process single car
     """
+    if cfg is None:
+        cfg = load_config()
+
     pcd_files = sorted([f for f in os.listdir(cfg["PCD_DIR"]) if f.endswith(".pcd")])
 
-    # Determine which cars to process
     pick = cfg.get("PICK")
     if pick is None or len(pick) == 0:
         indices = list(range(len(pcd_files)))
@@ -474,6 +436,7 @@ def run_pipeline(cfg: dict) -> list:
 
     print(f"Processing {len(indices)} car(s): {indices}")
 
+    total_start = time.perf_counter()
     results = []
     for idx in indices:
         if idx >= len(pcd_files):
@@ -490,9 +453,10 @@ def run_pipeline(cfg: dict) -> list:
             print(f"  ERROR processing {car_name}: {e}")
             continue
 
-    print(f"\nCompleted {len(results)}/{len(indices)} cars")
+    total_elapsed = time.perf_counter() - total_start
+    print(f"\nCompleted {len(results)}/{len(indices)} cars in {total_elapsed:.1f}s")
     return results
 
 
 if __name__ == "__main__":
-    run_pipeline(CONFIG)
+    run_pipeline()

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from collections import defaultdict
 from datetime import datetime
 
@@ -182,6 +183,7 @@ def process_single_car(cfg: dict, pcd_path: str, car_name: str) -> o3d.geometry.
     from experiments.filipe.src import CleaningPipeline, PipelineParams
     from experiments.filipe.src import MeshingPipeline, MeshingParams
 
+    car_start = time.perf_counter()
     ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     print(f"\nProcessing: {car_name}")
 
@@ -368,7 +370,8 @@ def process_single_car(cfg: dict, pcd_path: str, car_name: str) -> o3d.geometry.
     os.makedirs(cfg["OUT_DIR_MESHES"], exist_ok=True)
     o3d.io.write_triangle_mesh(stl_path, base_mesh, write_ascii=False)
 
-    print(f"Done: {stl_path}")
+    car_elapsed = time.perf_counter() - car_start
+    print(f"Done: {stl_path}  ({car_elapsed:.1f}s)")
     return base_mesh
 
 
@@ -391,6 +394,7 @@ def run_pipeline(cfg: dict) -> list:
 
     print(f"Processing {len(indices)} car(s): {indices}")
 
+    total_start = time.perf_counter()
     results = []
     for idx in indices:
         if idx >= len(pcd_files):
@@ -407,7 +411,8 @@ def run_pipeline(cfg: dict) -> list:
             print(f"  ERROR processing {car_name}: {e}")
             continue
 
-    print(f"\nCompleted {len(results)}/{len(indices)} cars")
+    total_elapsed = time.perf_counter() - total_start
+    print(f"\nCompleted {len(results)}/{len(indices)} cars in {total_elapsed:.1f}s")
     return results
 
 

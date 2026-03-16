@@ -122,6 +122,7 @@ experiments/**/pcd-cleaned/
 experiments/**/pcd-meshes/
 experiments/**/tuning-results/
 experiments/**/mesh_screen_shots/
+experiments/**/pcd-intermediates/
 experiments/**/journal
 experiments/comparison_output/
 experiments/**/ScreenCamera_*.json
