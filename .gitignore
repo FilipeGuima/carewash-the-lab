@@ -123,6 +123,8 @@ experiments/**/pcd-meshes/
 experiments/**/tuning-results/
 experiments/**/mesh_screen_shots/
 experiments/**/journal
+experiments/comparison_output/
+experiments/**/ScreenCamera_*.json
 # =========================
 # AI / project memory
 # =========================
