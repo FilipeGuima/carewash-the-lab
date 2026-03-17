@@ -7,7 +7,7 @@
 
 # -- Input -------------------------------------------------------------------
 PCD_DIR: "pcd-raw"
-PICK: [0]                    # [] = all cars, [0, 2, 5] = specific indices
+PICK: [0]             # "latest" = newest file, [] = all cars, [0, 2, 5] = specific indices
 
 # -- Cleaning ----------------------------------------------------------------
 cleaning:
@@ -113,3 +113,4 @@ save_intermediates:
     after_cleaning: true      # cleaned point cloud (before thinning/patching)
     pre_mesh_cloud: true      # full assembled cloud that goes into Poisson
     after_poisson: true       # raw mesh before mirror snap / watertight repair
+    after_mirror_snap: true   # mesh after mirror vertices snapped to raw scan

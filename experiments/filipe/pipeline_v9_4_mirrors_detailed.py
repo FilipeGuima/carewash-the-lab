@@ -383,6 +383,10 @@ def process_single_car(cfg: dict, pcd_path: str, car_name: str) -> o3d.geometry.
             snap_radius=cfg["MIRROR_SNAP_RADIUS"],
         )
 
+    # ── SAVE: after_mirror_snap ──────────────────────────────────────
+    if _should_save(cfg, "after_mirror_snap"):
+        _save_intermediate(cfg, car_name, ts, "4_after_mirror_snap", base_mesh)
+
     # Quick spike removal
     tv = np.asarray(base_mesh.vertices)
     ti = np.asarray(base_mesh.triangles)
@@ -422,14 +426,21 @@ def run_pipeline(cfg: dict | None = None) -> list:
       - None or []: process all cars
       - [0, 2, 5]: process specific indices
       - [0]: process single car
+      - "latest": process the most recently modified PCD file
     """
     if cfg is None:
         cfg = load_config()
 
-    pcd_files = sorted([f for f in os.listdir(cfg["PCD_DIR"]) if f.endswith(".pcd")])
+    pcd_dir = cfg["PCD_DIR"]
+    pcd_files = sorted([f for f in os.listdir(pcd_dir) if f.endswith(".pcd")])
 
     pick = cfg.get("PICK")
-    if pick is None or len(pick) == 0:
+    if pick == "latest":
+        # Find the most recently modified PCD file
+        newest = max(pcd_files, key=lambda f: os.path.getmtime(os.path.join(pcd_dir, f)))
+        indices = [pcd_files.index(newest)]
+        print(f"Latest file: {newest}")
+    elif pick is None or (isinstance(pick, list) and len(pick) == 0):
         indices = list(range(len(pcd_files)))
     else:
         indices = pick
